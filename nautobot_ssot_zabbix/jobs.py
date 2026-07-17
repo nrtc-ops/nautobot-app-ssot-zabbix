@@ -6,6 +6,7 @@ from nautobot_ssot.jobs.base import DataMapping, DataSource, DataTarget
 
 from nautobot_ssot_zabbix.diff import CustomOrderingDiff
 from nautobot_ssot_zabbix.diffsync.adapters import ZabbixNautobotAdapter, ZabbixRemoteAdapter
+from nautobot_ssot_zabbix.linkage import run_linkage_pass
 
 name = "Zabbix SSoT"  # pylint: disable=invalid-name
 
@@ -55,11 +56,26 @@ class ZabbixDataSource(DataSource):
         self.target_adapter.load()
 
     def run(self, dryrun, memory_profiling, debug, *args, **kwargs):  # pylint: disable=arguments-differ
-        """Perform Zabbix -> Nautobot synchronization."""
+        """Perform Zabbix -> Nautobot synchronization, then the linkage pass.
+
+        The linkage pass stamps the zabbix_id custom field on every
+        name-matched device and fills MISSING primary IPv4s from the Zabbix
+        monitoring IP (never overwrites an existing primary). It runs outside
+        DiffSync because DiffSync only touches pairs whose synced attributes
+        differ, and linkage must cover every matched pair.
+        """
         self.debug = debug
         self.dryrun = dryrun
         self.memory_profiling = memory_profiling
         super().run(dryrun=self.dryrun, memory_profiling=self.memory_profiling, *args, **kwargs)
+
+        cfg = settings.PLUGINS_CONFIG.get("nautobot_ssot_zabbix", {})
+        run_linkage_pass(
+            self.source_adapter.get_all("host"),
+            dryrun=self.dryrun,
+            logger=self.logger,
+            namespace_name=cfg.get("default_namespace", "Global"),
+        )
 
 
 class ZabbixDataTarget(DataTarget):
